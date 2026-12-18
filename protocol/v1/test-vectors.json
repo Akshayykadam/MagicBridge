@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "serviceType": "_macbridge._tcp",
+  "maxEnvelopeBytes": 65536,
+  "qrPairingTtlSeconds": 120,
+  "vectors": [
+    {
+      "name": "hello_v1",
+      "json": "{\"version\":1,\"id\":\"msg-001\",\"type\":\"hello\",\"deviceId\":\"mac-001\",\"timestamp\":\"2026-12-17T06:00:00Z\",\"payload\":{\"protocolVersion\":1,\"deviceName\":\"MacBook Pro\",\"platform\":\"macos\",\"capabilities\":[\"device.status\",\"transfer\",\"clipboard\",\"ring\"]}}"
+    },
+    {
+      "name": "device_status_v1",
+      "json": "{\"version\":1,\"id\":\"msg-002\",\"type\":\"device.status\",\"deviceId\":\"pixel-8-pro\",\"timestamp\":\"2026-12-17T06:00:01Z\",\"payload\":{\"battery\":78,\"charging\":true,\"deviceModel\":\"Pixel 8 Pro\"}}"
+    },
+    {
+      "name": "transfer_offer_v1",
+      "json": "{\"version\":1,\"id\":\"msg-003\",\"type\":\"transfer.offer\",\"deviceId\":\"mac-001\",\"timestamp\":\"2026-12-17T06:00:02Z\",\"payload\":{\"transferId\":\"tx-100\",\"fileName\":\"Screenshot_1432.png\",\"byteSize\":1048576,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"mimeType\":\"image/png\",\"chunkSize\":65536}}"
+    },
+    {
+      "name": "clipboard_offer_v1",
+      "json": "{\"version\":1,\"id\":\"msg-004\",\"type\":\"clipboard.offer\",\"deviceId\":\"pixel-8-pro\",\"timestamp\":\"2026-12-17T06:00:03Z\",\"payload\":{\"originId\":\"orig-99\",\"text\":\"https://example.com/design\",\"isSensitive\":false}}"
+    },
+    {
+      "name": "notification_upsert_v1",
+      "json": "{\"version\":1,\"id\":\"msg-005\",\"type\":\"notification.upsert\",\"deviceId\":\"pixel-8-pro\",\"timestamp\":\"2026-12-17T06:00:04Z\",\"payload\":{\"key\":\"notif-whatsapp-1\",\"packageName\":\"com.whatsapp\",\"appName\":\"WhatsApp\",\"title\":\"Rahul\",\"body\":\"Are we meeting this weekend?\",\"isRedacted\":false,\"canReply\":true,\"canDismiss\":true,\"expiresAt\":\"2026-12-17T07:00:04Z\"}}"
+    },
+    {
+      "name": "error_v1",
+      "json": "{\"version\":1,\"id\":\"msg-006\",\"type\":\"error\",\"deviceId\":\"mac-001\",\"timestamp\":\"2026-12-17T06:00:05Z\",\"payload\":{\"correlationId\":\"msg-003\",\"code\":\"INSUFFICIENT_SPACE\",\"retryable\":false,\"message\":\"Not enough free disk space\"}}"
+    }
+  ]
+}

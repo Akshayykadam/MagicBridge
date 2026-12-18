@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MacBridge Protocol v1 Envelope",
+  "type": "object",
+  "required": ["version", "id", "type", "deviceId", "timestamp", "payload"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "type": {
+      "type": "string",
+      "enum": [
+        "hello",
+        "capabilities",
+        "pair.request",
+        "pair.confirm",
+        "pair.revoke",
+        "device.status",
+        "ping",
+        "pong",
+        "clipboard.offer",
+        "link.open",
+        "notification.upsert",
+        "notification.remove",
+        "notification.action",
+        "media.control",
+        "media.status",
+        "photo.list",
+        "photo.thumbnail",
+        "photo.export",
+        "transfer.offer",
+        "transfer.accept",
+        "transfer.progress",
+        "transfer.complete",
+        "transfer.cancel",
+        "ring.request",
+        "ring.stop",
+        "mirror.request",
+        "mirror.status",
+        "mirror.stop",
+        "error",
+        "ack"
+      ]
+    },
+    "deviceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object" }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">MagicBridge</string>
+    <string name="notification_service_name">MagicBridge notification previews</string>
+</resources>
