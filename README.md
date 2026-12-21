@@ -8,6 +8,12 @@
 
 Send files in both directions, browse phone photos and folders, copy text to your Mac clipboard, preview notifications, check battery status, and control phone playback directly from macOS.
 
+
+<p>
+  <a href="https://github.com/Akshayykadam/MagicBridge/releases/latest/download/MagicBridge-macos.zip"><img src="assets/download-macos.png" width="210" alt="Download MagicBridge for macOS (ZIP)" /></a>
+  <a href="https://github.com/Akshayykadam/MagicBridge/releases/latest/download/MagicBridge-android.apk"><img src="assets/download-android.png" width="210" alt="Download MagicBridge for Android (APK)" /></a>
+</p>
+
 <p>
   <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square&logo=apple&logoColor=white" />
   <img alt="Android 12 or later" src="https://img.shields.io/badge/Android-12%2B-3DDC84?style=flat-square&logo=android&logoColor=white" />
