@@ -106,6 +106,10 @@ The debug APK is output to:
 android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
+### Release downloads and updates
+
+Install the packaged apps from [GitHub Releases](https://github.com/Akshayykadam/MagicBridge/releases). Starting with 1.1.0, the Mac checks for signed updates automatically. Android checks for new releases while the app is open and asks you to confirm installation. See [Release packaging](docs/releases.md) for the build and publishing steps.
+
 ## Pair and Share
 
 1. **Connect both devices** to the same trusted Wi-Fi network and launch MagicBridge on each.

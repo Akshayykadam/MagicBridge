@@ -16,9 +16,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.12</string>
+    <string>1.1.0</string>
     <key>CFBundleVersion</key>
-    <string>13</string>
+    <string>15</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSLocalNetworkUsageDescription</key>
@@ -27,5 +27,19 @@
     <array>
         <string>_macbridge._tcp</string>
     </array>
+    <key>SUFeedURL</key>
+    <string>https://github.com/Akshayykadam/MagicBridge/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>JzhcZfLCl8Ssbcw8WZouqg3byhHOpoPZUDa8q5h0jjM=</string>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUAllowsPackageUpdates</key>
+    <false/>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUAllowsAutomaticUpdates</key>
+    <true/>
+    <key>SUAutomaticallyUpdate</key>
+    <true/>
 </dict>
 </plist>

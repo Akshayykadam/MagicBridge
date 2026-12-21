@@ -3,6 +3,7 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UniformTypeIdentifiers
 import MacBridgeCore
+import Sparkle
 
 enum SidebarTab: String, CaseIterable, Identifiable {
     case overview = "Overview"
@@ -466,11 +467,23 @@ final class DashboardViewModel: ObservableObject {
     }
 }
 
+private let macUpdatesConfigured = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var openMainWindow: (() -> Void)?
+    private var updates: SPUStandardUpdaterController?
+
+    func checkForUpdates() {
+        updates?.checkForUpdates(nil)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if macUpdatesConfigured {
+            updates = SPUStandardUpdaterController(
+                startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil
+            )
+        }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -498,9 +511,15 @@ struct MacBridgeLauncherApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…", action: appDelegate.checkForUpdates)
+                    .disabled(!macUpdatesConfigured)
+            }
+        }
 
         MenuBarExtra("MagicBridge", systemImage: "laptopcomputer.and.iphone") {
-            MenuBarPopoverView(model: model)
+            MenuBarPopoverView(model: model, checkForUpdates: appDelegate.checkForUpdates)
         }
         .menuBarExtraStyle(.window)
     }
@@ -516,7 +535,7 @@ private struct MainWindowContent: View {
             if model.showOnboarding {
                 MacOnboardingView(model: model)
             } else {
-                DashboardRootView(model: model)
+                DashboardRootView(model: model, checkForUpdates: appDelegate.checkForUpdates)
             }
         }
         .frame(minWidth: 760, minHeight: 540)
@@ -555,6 +574,7 @@ struct StatusPill: View {
 
 struct MenuBarPopoverView: View {
     @ObservedObject var model: DashboardViewModel
+    let checkForUpdates: () -> Void
     @Environment(\.openWindow) private var openWindow
     @State private var hovered = false
 
@@ -597,6 +617,15 @@ struct MenuBarPopoverView: View {
                 Divider()
                 PhonePlaybackControls(base: base)
                     .id(base)
+            }
+            if macUpdatesConfigured {
+                Divider()
+                Button(action: checkForUpdates) {
+                    Label("Check for Updates…", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
             }
         }
         .padding(10)
@@ -1060,6 +1089,7 @@ struct MacOnboardingView: View {
 
 struct DashboardRootView: View {
     @ObservedObject var model: DashboardViewModel
+    let checkForUpdates: () -> Void
 
     var body: some View {
         NavigationSplitView {
@@ -1107,7 +1137,7 @@ struct DashboardRootView: View {
                     case .clipboard:
                         ClipboardPane(model: model)
                     case .settings:
-                        SettingsPane(model: model)
+                        SettingsPane(model: model, checkForUpdates: checkForUpdates)
                     }
                 }
                 .padding(.vertical, 30)
@@ -1952,11 +1982,28 @@ struct ClipboardPane: View {
 
 struct SettingsPane: View {
     @ObservedObject var model: DashboardViewModel
+    let checkForUpdates: () -> Void
     @State private var confirmUnpair = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            PageIntro(title: "Settings", subtitle: "Manage your paired device and how notifications appear on this Mac.")
+            PageIntro(title: "Settings", subtitle: "Manage updates, your paired device, and notifications.")
+
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Software Update", systemImage: "arrow.clockwise").font(.headline)
+                    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                        Text("MagicBridge \(version)").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button("Check for Updates…", action: checkForUpdates)
+                    .buttonStyle(.bordered)
+                    .disabled(!macUpdatesConfigured)
+            }
+            .padding(18)
+            .bridgeCard()
+
             VStack(alignment: .leading, spacing: 13) {
                 Label("Paired device", systemImage: "laptopcomputer.and.iphone").font(.headline)
                 HStack {

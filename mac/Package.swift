@@ -16,6 +16,9 @@ let package = Package(
             targets: ["MacBridgeApp"]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")
+    ],
     targets: [
         .target(
             name: "MacBridgeCore",
@@ -23,8 +26,9 @@ let package = Package(
         ),
         .executableTarget(
             name: "MacBridgeApp",
-            dependencies: ["MacBridgeCore"],
-            path: "Sources/MacBridgeApp"
+            dependencies: ["MacBridgeCore", .product(name: "Sparkle", package: "Sparkle")],
+            path: "Sources/MacBridgeApp",
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         .testTarget(
             name: "MacBridgeCoreTests",

@@ -49,11 +49,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.macbridge.core.PairingQRPayload
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -123,6 +127,82 @@ private fun MagicBridgeScreen() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val installedVersion = remember { GitHubUpdates.installedVersion(context) }
+    var availableUpdate by remember { mutableStateOf<GitHubUpdates.Release?>(null) }
+    var checkingUpdates by remember { mutableStateOf(false) }
+    var lastUpdateCheck by remember { mutableStateOf<Long?>(null) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var updateMessage by remember { mutableStateOf<String?>(null) }
+    var pendingInstall by rememberSaveable { mutableStateOf<String?>(null) }
+
+    suspend fun checkForUpdates(manual: Boolean) {
+        if (checkingUpdates || downloadingUpdate) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!manual && lastUpdateCheck?.let { now - it < 86_400_000 } == true) return
+        checkingUpdates = true
+        if (manual) updateMessage = null
+        lastUpdateCheck = now
+        try {
+            availableUpdate = GitHubUpdates.latest(context)
+            if (manual && availableUpdate == null) updateMessage = "MagicBridge is up to date."
+        } catch (error: CancellationException) {
+            lastUpdateCheck = null
+            throw error
+        } catch (_: Exception) {
+            if (manual) updateMessage = "Couldn’t check GitHub Releases. Try again later."
+        } finally {
+            checkingUpdates = false
+        }
+    }
+
+    fun openInstaller(file: File) {
+        try {
+            context.startActivity(GitHubUpdates.installIntent(context, file))
+        } catch (_: Exception) {
+            scope.launch { snackbar.showSnackbar("Couldn’t open the Android package installer.") }
+        }
+    }
+
+    val installPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val file = pendingInstall?.let { File(context.cacheDir, "updates/$it") }
+        pendingInstall = null
+        if (file?.isFile == true && context.packageManager.canRequestPackageInstalls()) {
+            openInstaller(file)
+        }
+    }
+
+    fun installUpdate(release: GitHubUpdates.Release) {
+        if (downloadingUpdate) return
+        downloadingUpdate = true
+        scope.launch {
+            try {
+                val apk = GitHubUpdates.download(context, release)
+                if (context.packageManager.canRequestPackageInstalls()) {
+                    openInstaller(apk)
+                } else {
+                    pendingInstall = apk.name
+                    installPermission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.fromParts("package", context.packageName, null)))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                pendingInstall = null
+                snackbar.showSnackbar("Couldn’t download or verify the MagicBridge update.")
+            } finally {
+                downloadingUpdate = false
+            }
+        }
+    }
+
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                checkForUpdates(manual = false)
+                delay(86_400_000)
+            }
+        }
+    }
     var macName by remember {
         mutableStateOf(prefs.getString("paired_mac_name", null).takeIf { prefs.contains(AndroidSyncClient.SESSION) })
     }
@@ -277,6 +357,16 @@ private fun MagicBridgeScreen() {
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    availableUpdate?.let { release ->
+                        Panel {
+                            PanelTitle("MagicBridge ${release.version} available")
+                            Text("Install the latest release from GitHub.")
+                            Button(onClick = { installUpdate(release) }, enabled = !downloadingUpdate) {
+                                BusyButtonText(if (downloadingUpdate) "Downloading…" else "Download and install",
+                                    busy = downloadingUpdate)
+                            }
+                        }
+                    }
                     val connectedMac = macName
                     if (showAccessOnboarding) {
                         ConnectionSummary(
@@ -493,6 +583,19 @@ private fun MagicBridgeScreen() {
                                     onClick = { confirmUnpair = true },
                                     enabled = !disconnecting && !sending && !uploading
                                 ) { Text(if (disconnecting) "Unpairing…" else "Unpair Mac", color = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                    }
+
+                    if (!pairedDashboard || destination == Destination.SETTINGS) {
+                        Panel {
+                            PanelTitle("Software update")
+                            Text("MagicBridge $installedVersion", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            updateMessage?.let { Text(it) }
+                            OutlinedButton(onClick = { scope.launch { checkForUpdates(manual = true) } },
+                                enabled = !checkingUpdates && !downloadingUpdate) {
+                                BusyButtonText(if (checkingUpdates) "Checking…" else "Check for updates",
+                                    busy = checkingUpdates)
                             }
                         }
                     }
