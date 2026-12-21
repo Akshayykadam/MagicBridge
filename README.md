@@ -1,6 +1,10 @@
 # MagicBridge
 
-MagicBridge is a native companion for Android and Mac. It brings files, photos, text and notification previews from your phone to a Mac on the same Wi-Fi network.
+![MagicBridge connects Android and Mac over local Wi-Fi. The Mac Overview and Android Transfer screens are shown.](assets/social/github-banner.png)
+
+MagicBridge is a native companion for Android and Mac. Send files in either direction, browse phone photos, share text and notification previews, and control what’s playing on your phone from your Mac over the same Wi-Fi network.
+
+[Mac Overview](assets/screenshots/mac-overview.png) · [Music](assets/screenshots/mac-music.png) · [Files](assets/screenshots/mac-files.png) · [Android Transfer](assets/screenshots/android-transfer.png) · [Android Settings](assets/screenshots/android-settings.png)
 
 ## Run the apps
 
@@ -28,10 +32,10 @@ The Android debug APK is built at `android/app/build/outputs/apk/debug/app-debug
 1. Open MagicBridge on both devices on the same trusted Wi-Fi network.
 2. On Android, grant photo access and notification access in onboarding, then tap **Continue**. On Android 14 and later, selected-photo access satisfies the photo requirement.
 3. Select **Pair your phone** on the Mac, then **Scan Mac QR code** on Android. If scanning is unavailable, copy the setup code from the Mac and paste it into **Enter setup code** on Android. Refresh the code on the Mac if it expires.
-4. Send files up to 18 MB in either direction. Android uploads land in `Downloads/MacBridge` on the Mac. To send from the Mac, open **Files → Send files to phone** and choose or drop files while MagicBridge is open on Android. The phone saves them to `Downloads/MagicBridge`. Text sent from Android goes to the Mac clipboard.
-5. Enable **Phone files** to browse accessible public folders and see up to 150 photos. Enable **Notification previews** to share eligible notifications with the paired Mac.
+4. Send files up to 18 MB in either direction. Android uploads land in `Downloads/MacBridge` on the Mac. To send from the Mac, open **Files → Send files to phone** and choose or drop files while the phone is connected. The phone saves them to `Downloads/MagicBridge`. Text sent from Android goes to the Mac clipboard.
+5. On Android, open **Settings** and enable **Phone files** to browse accessible public folders and see up to 150 photos. Enable **Notification previews** to share eligible notifications with the paired Mac.
 
-Update both apps and pair again if you used an earlier build. If the Mac’s network address changes, use a fresh pairing code. Keep the Android app open to refresh device status and media.
+Update both apps and pair again if you used an earlier build. If the Mac’s network address changes, use a fresh pairing code. Open MagicBridge on Android once after pairing or restarting the phone. The connection stays active when you switch apps. Use **Pause connection** in **Settings** or the connection notification to pause it. Choose **Reconnect** in **Transfer** or reopen MagicBridge to reconnect.
 
 ## Preview scope
 

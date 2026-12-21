@@ -13,7 +13,7 @@ public enum PhoneFileSender {
             switch self {
             case .invalidFile: return "Choose a regular file with a valid filename."
             case .fileTooLarge: return "Choose a file up to 18 MB."
-            case .phoneUnavailable: return "Keep MagicBridge open on your phone and try again."
+            case .phoneUnavailable: return "Reconnect MagicBridge on your phone and try again."
             case .saveFailed: return "The phone couldn’t save the file. Check its available storage and try again."
             }
         }
@@ -51,7 +51,7 @@ public enum PhoneFileSender {
     }
 }
 
-private final class RejectRedirects: NSObject, URLSessionTaskDelegate {
+final class RejectRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void

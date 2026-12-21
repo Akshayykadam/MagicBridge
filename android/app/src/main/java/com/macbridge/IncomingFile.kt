@@ -39,6 +39,12 @@ internal fun saveIncomingFile(
         runCatching { resolver.delete(uri, null, null) }
         throw error
     }
+    val savedName = runCatching {
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull() ?: name
+    BridgeActivityHistory.add(savedName, "Received from Mac · Downloads/MagicBridge")
 }
 
 internal fun copyIncomingFile(input: InputStream, output: OutputStream, length: Int) {

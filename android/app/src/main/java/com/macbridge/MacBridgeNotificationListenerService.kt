@@ -37,6 +37,7 @@ class MacBridgeNotificationListenerService : NotificationListenerService() {
         if (sbn == null) return
         if (!sharingEnabled()) return
         scope.launch {
+            if (!sharingEnabled()) return@launch
             val payload = JSONObject().put("key", sbn.key).toString()
             AndroidSyncClient.postJson(this@MacBridgeNotificationListenerService, "/notification/remove", payload)
         }
@@ -47,7 +48,7 @@ class MacBridgeNotificationListenerService : NotificationListenerService() {
         super.onDestroy()
     }
 
-    private fun sharingEnabled() = getSharedPreferences(AndroidSyncClient.PREFS, Context.MODE_PRIVATE)
+    private fun sharingEnabled() = AndroidSyncClient.connectionActive && getSharedPreferences(AndroidSyncClient.PREFS, Context.MODE_PRIVATE)
         .getBoolean(AndroidSyncClient.SHARE_NOTIFICATIONS, false) && RequiredAccess.granted(this)
 
     private fun pushNotification(sbn: StatusBarNotification) {

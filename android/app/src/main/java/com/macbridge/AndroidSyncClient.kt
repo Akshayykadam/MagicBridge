@@ -59,7 +59,8 @@ object AndroidSyncClient {
         .build()
 
     @Volatile
-    var receivingFiles = false
+    var connectionActive = false
+        private set
 
     private val mediaLock = Any()
     private var mediaServer: ServerSocket? = null
@@ -68,14 +69,19 @@ object AndroidSyncClient {
         5, 5, 0, TimeUnit.SECONDS, ArrayBlockingQueue(16)
     )
 
-    fun stopSharingMedia() = synchronized(mediaLock) {
+    fun setConnectionActive(active: Boolean) = synchronized(mediaLock) {
+        connectionActive = active
+        if (!active) stopSharingMedia()
+    }
+
+    private fun stopSharingMedia() = synchronized(mediaLock) {
         mediaKey = null
         mediaServer?.close()
         mediaServer = null
     }
 
     private fun mediaURL(context: Context, ip: String): String? = synchronized(mediaLock) {
-        if (macEndpoint(context) == null) return null
+        if (!connectionActive || macEndpoint(context) == null) return null
         if (mediaServer == null) {
             val server = runCatching { ServerSocket(0) }.getOrNull() ?: return null
             val key = UUID.randomUUID().toString()
@@ -112,11 +118,21 @@ object AndroidSyncClient {
             server.isClosed || !RequiredAccess.granted(context)) return
         val peer = macEndpoint(context) ?: return
         val path = target.removePrefix(prefix)
-        if (request[0] == "POST" && path.startsWith("receive?name=")) {
-            serveIncomingUpload(context, socket, input, path.substringAfter('=')) {
-                receivingFiles && !server.isClosed && macEndpoint(context) == peer && RequiredAccess.granted(context) &&
-                    socket.inetAddress.hostAddress == peer.host
+        fun canControlFromMac(): Boolean =
+            connectionActive && !server.isClosed && macEndpoint(context) == peer && RequiredAccess.granted(context) &&
+                socket.inetAddress.hostAddress == peer.host
+
+        if (path == "playback" || path.startsWith("playback/")) {
+            val out = socket.getOutputStream()
+            if (!canControlFromMac()) {
+                out.sendEmptyResponse("403 Forbidden")
+                return
             }
+            servePlayback(context, out, request[0], path)
+            return
+        }
+        if (request[0] == "POST" && path.startsWith("receive?name=")) {
+            serveIncomingUpload(context, socket, input, path.substringAfter('='), ::canControlFromMac)
             return
         }
         if (request[0] != "GET" || !prefs(context).getBoolean(SHARE_MEDIA, false)) return
@@ -155,6 +171,48 @@ object AndroidSyncClient {
             }
         }
         out.sendEmptyResponse("404 Not Found")
+    }
+
+    private fun servePlayback(context: Context, output: OutputStream, method: String, path: String) {
+        val command = path.substringBefore('?').substringAfter('/')
+        val parameters = path.substringAfter('?', "").split('&')
+        fun parameter(name: String): String = runCatching {
+            val value = parameters.firstOrNull { it.startsWith("$name=") }?.substringAfter('=').orEmpty()
+            URLDecoder.decode(value, "UTF-8")
+        }.getOrDefault("")
+
+        fun respond(type: String, bytes: ByteArray) {
+            output.write("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
+            output.write(bytes)
+            output.flush()
+        }
+
+        when {
+            method == "GET" && path == "playback" -> {
+                val snapshot = PhonePlayback.snapshot(context)?.toString()?.toByteArray(Charsets.UTF_8)
+                if (snapshot == null) output.sendEmptyResponse("204 No Content")
+                else respond("application/json", snapshot)
+            }
+            method == "GET" && command == "artwork" -> {
+                val artwork = runCatching {
+                    PhonePlayback.artwork(context, parameter("session"), parameter("artwork"))
+                }.getOrNull()
+                if (artwork == null) output.sendEmptyResponse("404 Not Found")
+                else respond("image/jpeg", artwork)
+            }
+            method == "POST" && path.startsWith("playback/") -> {
+                val success = runCatching {
+                    val session = parameter("session")
+                    when (command) {
+                        "volume", "volume-up", "volume-down" ->
+                            PhonePlayback.volume(context, session, command, parameter("level").toIntOrNull())
+                        else -> PhonePlayback.control(context, session, command)
+                    }
+                }.getOrDefault(false)
+                output.sendEmptyResponse(if (success) "204 No Content" else "409 Conflict")
+            }
+            else -> output.sendEmptyResponse("404 Not Found")
+        }
     }
 
     private fun serveIncomingUpload(
@@ -332,8 +390,7 @@ object AndroidSyncClient {
         val charging = bm?.isCharging ?: false
 
         val shareMedia = prefs(context).getBoolean(SHARE_MEDIA, false)
-        val receiveFiles = receivingFiles
-        val mediaBase = if (shareMedia || receiveFiles) localAddressFor(peer)?.let { mediaURL(context, it) } else null
+        val mediaBase = localAddressFor(peer)?.let { mediaURL(context, it) }
         val fileBaseUrl = mediaBase.takeIf { shareMedia }
 
         val statusJson = JSONObject().apply {
@@ -342,7 +399,7 @@ object AndroidSyncClient {
             put("battery", battery)
             put("charging", charging)
             put("fileBaseUrl", fileBaseUrl ?: JSONObject.NULL)
-            put("receiveBaseUrl", mediaBase.takeIf { receiveFiles } ?: JSONObject.NULL)
+            put("receiveBaseUrl", mediaBase ?: JSONObject.NULL)
         }.toString()
         return when (post(peer, "/status", statusJson)) {
             in 200..299 -> {

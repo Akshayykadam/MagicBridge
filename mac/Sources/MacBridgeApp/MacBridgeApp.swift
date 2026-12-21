@@ -9,6 +9,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     case notifications = "Notifications"
     case files = "Files"
     case photos = "Photos"
+    case music = "Music"
     case clipboard = "Clipboard"
     case settings = "Settings"
 
@@ -20,6 +21,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .notifications: return "bell"
         case .files: return "folder"
         case .photos: return "photo"
+        case .music: return "music.note"
         case .clipboard: return "doc.on.clipboard"
         case .settings: return "gearshape"
         }
@@ -66,7 +68,9 @@ final class DashboardViewModel: ObservableObject {
     @Published var deviceName: String = "No phone paired"
     @Published var batteryPercent: Int? = nil
     @Published var isCharging: Bool = false
-    @Published var quietMode: Bool = false
+    @Published var quietMode = UserDefaults.standard.bool(forKey: "macbridge.notifications.quiet") {
+        didSet { UserDefaults.standard.set(quietMode, forKey: "macbridge.notifications.quiet") }
+    }
     @Published var recentActivity: [ActivityItem] = []
     @Published var notifications: [SyncedNotification] = []
     @Published var transferQueue: [TransferQueueItem] = []
@@ -74,6 +78,7 @@ final class DashboardViewModel: ObservableObject {
     @Published var phoneFileBaseURL: String? = nil
     @Published var receiveBaseURL: String?
     @Published var isSendingFiles = false
+    @Published var sendProgress: String?
     @Published var sendFeedback: String?
     var canSendFiles: Bool { connectionState == .connected && receiveBaseURL != nil && !isSendingFiles }
     @Published var currentBrowsePath = ""
@@ -359,12 +364,16 @@ final class DashboardViewModel: ObservableObject {
         guard canSendFiles, let base = receiveBaseURL, !files.isEmpty else { return }
         isSendingFiles = true
         sendFeedback = nil
-        defer { isSendingFiles = false }
+        defer {
+            isSendingFiles = false
+            sendProgress = nil
+        }
 
         var sent = 0
         var failures: [String] = []
-        for file in files {
+        for (offset, file) in files.enumerated() {
             let name = file.lastPathComponent
+            sendProgress = "Sending \(offset + 1) of \(files.count) · \(name)"
             guard connectionState == .connected, receiveBaseURL == base else {
                 failures.append("The phone disconnected before the remaining files could be sent.")
                 break
@@ -457,10 +466,24 @@ final class DashboardViewModel: ObservableObject {
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var openMainWindow: (() -> Void)?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows, let openMainWindow else { return true }
+        sender.activate()
+        openMainWindow()
+        return false
     }
 }
 
@@ -470,16 +493,8 @@ struct MacBridgeLauncherApp: App {
     @StateObject private var model = DashboardViewModel()
 
     var body: some Scene {
-        WindowGroup("MagicBridge", id: "main") {
-            Group {
-                if model.showOnboarding {
-                    MacOnboardingView(model: model)
-                } else {
-                    DashboardRootView(model: model)
-                }
-            }
-            .frame(minWidth: 760, minHeight: 540)
-            .tint(magicBridgeBlue)
+        Window("MagicBridge", id: "main") {
+            MainWindowContent(model: model, appDelegate: appDelegate)
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
@@ -488,6 +503,28 @@ struct MacBridgeLauncherApp: App {
             MenuBarPopoverView(model: model)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private struct MainWindowContent: View {
+    @ObservedObject var model: DashboardViewModel
+    let appDelegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Group {
+            if model.showOnboarding {
+                MacOnboardingView(model: model)
+            } else {
+                DashboardRootView(model: model)
+            }
+        }
+        .frame(minWidth: 760, minHeight: 540)
+        .tint(magicBridgeBlue)
+        .onAppear {
+            let action = openWindow
+            appDelegate.openMainWindow = { action(id: "main") }
+        }
     }
 }
 
@@ -519,35 +556,365 @@ struct StatusPill: View {
 struct MenuBarPopoverView: View {
     @ObservedObject var model: DashboardViewModel
     @Environment(\.openWindow) private var openWindow
+    @State private var hovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.deviceName)
-                        .font(.headline)
-                    Text(model.connectionState.displayTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if let battery = model.batteryPercent {
-                    Text("\(battery)%")
-                        .font(.callout.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Divider()
-
-            Button("Open MagicBridge") {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
                 openWindow(id: "main")
-                NSApp.activate(ignoringOtherApps: true)
+                NSApp.activate()
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(model.deviceName)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(model.connectionState.displayTitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 6)
+                    if let battery = model.batteryPercent {
+                        Text("\(battery)%")
+                            .font(.callout.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Battery \(battery) percent")
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .padding(8)
+                .background(hovered ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovered = $0 }
+            .accessibilityHint("Opens the MagicBridge window")
+
+            if model.connectionState == .connected, let base = model.receiveBaseURL {
+                Divider()
+                PhonePlaybackControls(base: base)
+                    .id(base)
+            }
         }
-        .padding(14)
-        .frame(width: 240)
+        .padding(10)
+        .frame(width: 260)
+    }
+}
+
+private struct PhonePlaybackControls: View {
+    enum Layout {
+        case menuBar, overview, music
+    }
+
+    let base: String
+    var layout: Layout = .menuBar
+    private var compact: Bool { layout != .music }
+    @State private var playback: PhonePlayback?
+    @State private var loaded = false
+    @State private var unavailable = false
+    @State private var sending = false
+    @State private var pendingVolume: Int?
+    @State private var editingVolume = false
+    @State private var feedback: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 8 : 16) {
+            if let playback {
+                if layout == .overview {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 20) {
+                            trackDetails(playback)
+                                .frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
+                            playerControls(playback).frame(width: 205)
+                        }
+                        stackedPlayer(playback)
+                    }
+                } else {
+                    stackedPlayer(playback)
+                }
+            } else if compact || !loaded {
+                Label(unavailable ? "Playback unavailable" : loaded ? "Nothing playing on your phone" : "Checking playback…",
+                      systemImage: "music.note")
+                    .font(compact ? .caption : .callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                ContentUnavailableView(
+                    unavailable ? "Playback unavailable" : "Nothing playing",
+                    systemImage: unavailable ? "wifi.slash" : "music.note",
+                    description: Text(unavailable
+                        ? "Reconnect MagicBridge on Android and check for app updates."
+                        : "Start music in an Android app. The track and playback controls will appear here.")
+                )
+                .frame(maxWidth: .infinity, minHeight: 160)
+            }
+            if let feedback {
+                Text(feedback).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .task {
+            while !Task.isCancelled {
+                if !sending, !editingVolume, pendingVolume == nil { await refresh() }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+        .task(id: editingVolume ? nil : pendingVolume) {
+            guard !editingVolume, let level = pendingVolume, let playback else { return }
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            guard !Task.isCancelled else { return }
+            await performControl {
+                try await PhonePlaybackClient.setVolume(level, session: playback.session, to: base)
+            }
+            pendingVolume = nil
+        }
+    }
+
+    private func stackedPlayer(_ playback: PhonePlayback) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 8 : 24) {
+            trackDetails(playback)
+            playerControls(playback)
+        }
+    }
+
+    private func trackDetails(_ playback: PhonePlayback) -> some View {
+        HStack(spacing: compact ? 10 : 24) {
+            PhonePlaybackCover(base: base, playback: playback, size: compact ? 42 : 220, cornerRadius: compact ? 8 : 16)
+                .id([playback.session, playback.artworkKey ?? ""])
+            VStack(alignment: .leading, spacing: compact ? 3 : 10) {
+                Text(playback.title)
+                    .font(compact ? .callout.weight(.semibold) : .system(size: 32, weight: .bold))
+                    .lineLimit(compact ? 1 : 2)
+                    .help(playback.title)
+                if !playback.artist.isEmpty {
+                    playbackDetail(playback.artist, symbol: "person", compactFont: .caption)
+                }
+                if let album = playback.album, !album.isEmpty {
+                    playbackDetail(album, symbol: "opticaldisc", compactFont: .caption2)
+                        .accessibilityLabel("Album, \(album)")
+                }
+            }
+        }
+    }
+
+    private func playbackDetail(_ text: String, symbol: String, compactFont: Font) -> some View {
+        HStack(spacing: 10) {
+            if !compact {
+                Image(systemName: symbol)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+            }
+            Text(text).lineLimit(1)
+        }
+        .font(compact ? compactFont : .system(size: 16))
+        .foregroundStyle(.secondary)
+        .help(text)
+    }
+
+    private func playerControls(_ playback: PhonePlayback) -> some View {
+        VStack(spacing: compact ? 8 : 22) {
+            HStack(spacing: compact ? 10 : 20) {
+                playbackButton("Previous track", symbol: "backward.fill", .previous, enabled: playback.canPrevious)
+                playbackButton(
+                    playback.playing ? "Pause" : "Play",
+                    symbol: playback.playing ? "pause.fill" : "play.fill",
+                    playback.playing ? .pause : .play,
+                    enabled: playback.playing ? playback.canPause : playback.canPlay
+                )
+                playbackButton("Next track", symbol: "forward.fill", .next, enabled: playback.canNext)
+            }
+            .frame(maxWidth: .infinity)
+            if let volume = playback.volume, volume.maximum > 0 {
+                volumeControls(volume, session: playback.session)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func volumeControls(_ volume: PhonePlayback.Volume, session: String) -> some View {
+        let currentLevel = min(max(pendingVolume ?? volume.level, 0), volume.maximum)
+        let percentage = Int((Double(currentLevel) / Double(volume.maximum) * 100).rounded())
+        if volume.absolute {
+            HStack(spacing: 8) {
+                Image(systemName: currentLevel == 0 ? "speaker.slash" : compact ? "speaker.wave.1" : "speaker.wave.2")
+                    .font(compact ? .caption : .body)
+                    .foregroundStyle(.secondary)
+                    .frame(width: compact ? 16 : 24)
+                    .accessibilityHidden(true)
+                Slider(
+                    value: Binding(
+                        get: { Double(currentLevel) },
+                        set: { updateVolume(Int($0.rounded()), current: currentLevel, maximum: volume.maximum) }
+                    ),
+                    in: 0...Double(volume.maximum),
+                    label: { Text("Phone volume") },
+                    onEditingChanged: { editingVolume = $0 }
+                )
+                .labelsHidden()
+                .controlSize(compact ? .small : .regular)
+                .tint(magicBridgeBlue)
+                .accessibilityValue("\(percentage) percent")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: updateVolume(currentLevel + 1, current: currentLevel, maximum: volume.maximum)
+                    case .decrement: updateVolume(currentLevel - 1, current: currentLevel, maximum: volume.maximum)
+                    @unknown default: break
+                    }
+                }
+                .onKeyPress(.leftArrow) {
+                    updateVolume(currentLevel - 1, current: currentLevel, maximum: volume.maximum)
+                    return .handled
+                }
+                .onKeyPress(.rightArrow) {
+                    updateVolume(currentLevel + 1, current: currentLevel, maximum: volume.maximum)
+                    return .handled
+                }
+                .disabled(sending)
+                Text("\(percentage)%")
+                    .font((compact ? Font.caption : .body).monospacedDigit())
+                    .foregroundStyle(compact ? .secondary : .primary)
+                    .frame(width: compact ? 32 : 44, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: compact ? 320 : 620)
+            .frame(maxWidth: .infinity)
+        } else {
+            HStack(spacing: 8) {
+                Text("Phone volume").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                controlButton("Lower phone volume", symbol: "speaker.wave.1", enabled: currentLevel > 0) {
+                    try await PhonePlaybackClient.adjustVolume(louder: false, session: session, to: base)
+                }
+                Text("\(percentage)%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                controlButton("Raise phone volume", symbol: "speaker.wave.3", enabled: currentLevel < volume.maximum) {
+                    try await PhonePlaybackClient.adjustVolume(louder: true, session: session, to: base)
+                }
+            }
+            .frame(maxWidth: 320)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func updateVolume(_ level: Int, current: Int, maximum: Int) {
+        let clamped = min(max(level, 0), maximum)
+        guard !sending, clamped != current else { return }
+        pendingVolume = clamped
+    }
+
+    private func playbackButton(
+        _ label: String, symbol: String, _ command: PhonePlaybackClient.Command, enabled: Bool
+    ) -> some View {
+        controlButton(
+            label, symbol: symbol, enabled: enabled,
+            prominent: layout == .music && (command == .play || command == .pause)
+        ) {
+            guard let playback else { return }
+            try await PhonePlaybackClient.send(command, session: playback.session, to: base)
+        }
+    }
+
+    @ViewBuilder
+    private func controlButton(
+        _ label: String, symbol: String, enabled: Bool, prominent: Bool = false,
+        action: @escaping () async throws -> Void
+    ) -> some View {
+        let button = Button {
+            Task { await performControl(action) }
+        } label: {
+            Label(label, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .font(compact ? nil : .system(size: prominent ? 23 : 18, weight: .semibold))
+                .frame(width: compact ? 26 : prominent ? 84 : 78, height: compact ? 20 : prominent ? 52 : 46)
+        }
+        .disabled(!enabled || sending || pendingVolume != nil)
+        .help(label)
+
+        if compact {
+            button.buttonStyle(.bordered)
+        } else {
+            button.buttonStyle(MusicControlStyle(prominent: prominent))
+        }
+    }
+
+    private func performControl(_ action: () async throws -> Void) async {
+        guard !sending else { return }
+        sending = true
+        feedback = nil
+        defer { sending = false }
+        do {
+            try await action()
+            try await Task.sleep(for: .milliseconds(250))
+        } catch {
+            guard !Task.isCancelled else { return }
+            feedback = "The phone couldn’t apply that control."
+        }
+        await refresh(afterCommand: true)
+    }
+
+    private func refresh(afterCommand: Bool = false) async {
+        do {
+            let result = try await PhonePlaybackClient.current(at: base)
+            guard !Task.isCancelled, afterCommand || (!sending && !editingVolume && pendingVolume == nil) else { return }
+            playback = result
+            unavailable = false
+        } catch {
+            guard !Task.isCancelled, afterCommand || (!sending && !editingVolume && pendingVolume == nil) else { return }
+            playback = nil
+            unavailable = true
+        }
+        loaded = true
+    }
+}
+
+private struct MusicControlStyle: ButtonStyle {
+    let prominent: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.isFocused) private var focused
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: prominent ? 17 : 15)
+        configuration.label
+            .foregroundStyle(.white)
+            .background(prominent ? magicBridgeBlue : .white.opacity(0.13), in: shape)
+            .overlay {
+                shape.strokeBorder(.white.opacity(focused ? 0.8 : 0.10), lineWidth: focused ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(shape)
+            .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.45)
+    }
+}
+
+private struct PhonePlaybackCover: View {
+    let base: String
+    let playback: PhonePlayback
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius).fill(.quaternary)
+            if let image {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Image(systemName: "music.note")
+                    .font(.system(size: size * 0.36))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+        .accessibilityHidden(true)
+        .task {
+            guard let key = playback.artworkKey,
+                  let data = try? await PhonePlaybackClient.artwork(session: playback.session, key: key, at: base),
+                  !Task.isCancelled else { return }
+            image = NSImage(data: data)
+        }
     }
 }
 
@@ -600,7 +967,7 @@ struct MacOnboardingView: View {
                     .buttonStyle(.borderless)
 
             case .pairDevice:
-                title("Pair your phone", subtitle: "Join the same Wi-Fi network, then scan this code in MagicBridge on Android.")
+                title("Pair your phone", subtitle: "On the same Wi-Fi network, open MagicBridge on Android and choose Scan Mac QR code.")
                 TimelineView(.periodic(from: .now, by: 1)) { clock in
                     let remaining = max(0, Int(ceil(model.pairingExpiry?.timeIntervalSince(clock.date) ?? 0)))
                     let qr = remaining > 0 ? qrImage : nil
@@ -612,8 +979,11 @@ struct MacOnboardingView: View {
                                 .accessibilityLabel("Pairing QR code")
                         } else {
                             ContentUnavailableView(
-                                model.pairingExpiry != nil ? "Code expired" : "Waiting for Wi-Fi",
-                                systemImage: model.pairingExpiry != nil ? "clock" : "wifi"
+                                model.pairingExpiry != nil ? "Code expired" : model.listenerReady ? "Waiting for Wi-Fi" : "Preparing pairing",
+                                systemImage: model.pairingExpiry != nil ? "clock" : "wifi",
+                                description: Text(model.pairingExpiry != nil
+                                    ? "Refresh to create a new code."
+                                    : "Your Mac needs a local network connection.")
                             )
                             .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
                         }
@@ -637,6 +1007,8 @@ struct MacOnboardingView: View {
                         .disabled(!model.listenerReady)
                     }
                 }
+                Text("If scanning is unavailable, copy the setup code and paste it into Enter setup code on your phone.")
+                    .font(.callout).foregroundStyle(magicBridgeLightBlue).multilineTextAlignment(.center)
                 Text("Use a trusted Wi-Fi network. This preview sends data over unencrypted local connections.")
                     .font(.caption).foregroundStyle(magicBridgeLightBlue)
                 Button("Back") {
@@ -693,7 +1065,12 @@ struct DashboardRootView: View {
         NavigationSplitView {
             List(SidebarTab.allCases, selection: $model.selectedTab) { tab in
                 HStack {
-                    Label(tab.rawValue, systemImage: tab.systemImage)
+                    Label {
+                        Text(tab.rawValue)
+                    } icon: {
+                        Image(systemName: tab.systemImage)
+                            .foregroundStyle(model.selectedTab == tab ? Color.primary : magicBridgeBlue)
+                    }
                     Spacer()
                     if tab == .notifications && !model.notifications.isEmpty {
                         Text("\(model.notifications.count)")
@@ -725,24 +1102,78 @@ struct DashboardRootView: View {
                         FilesPane(model: model)
                     case .photos:
                         PhotosPane(model: model)
+                    case .music:
+                        MusicPane(model: model)
                     case .clipboard:
                         ClipboardPane(model: model)
                     case .settings:
                         SettingsPane(model: model)
                     }
                 }
-                .padding(32)
-                .frame(maxWidth: 840, alignment: .topLeading)
+                .padding(.vertical, 30)
+                .padding(.horizontal, 32)
+                .frame(maxWidth: 940, alignment: .topLeading)
                 .frame(maxWidth: .infinity)
             }
+            .id(model.selectedTab)
             .background(Color(nsColor: .windowBackgroundColor))
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    StatusPill(state: model.connectionState)
+                    if model.selectedTab != .overview {
+                        StatusPill(state: model.connectionState)
+                    }
                 }
             }
         }
         .navigationSplitViewStyle(.balanced)
+    }
+}
+
+private struct PageIntro: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(subtitle).font(.callout).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private extension View {
+    func bridgeCard(radius: CGFloat = 16) -> some View {
+        background(.regularMaterial, in: RoundedRectangle(cornerRadius: radius))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+private struct PanelSearch: View {
+    let label: String
+    @Binding var query: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField(label, text: $query).textFieldStyle(.plain)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Label("Clear search", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 
@@ -751,54 +1182,78 @@ struct OverviewPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            VStack(alignment: .leading, spacing: 15) {
-                HStack {
-                    Image(systemName: "laptopcomputer.and.iphone")
-                        .font(.system(size: 34, weight: .light))
-                        .foregroundStyle(magicBridgeLightBlue)
-                        .accessibilityHidden(true)
-                    Spacer()
-                    Text(model.connectionState.displayTitle)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(model.connectionState == .connected ? magicBridgeMint : magicBridgeLightBlue)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.white.opacity(0.12), in: Capsule())
-                }
-                Text(model.deviceName).font(.system(size: 34, weight: .bold)).foregroundStyle(.white)
-                HStack {
+            PageIntro(title: "Overview", subtitle: "Your phone, playback, and recent activity.")
+            HStack(spacing: 14) {
+                Image(systemName: "laptopcomputer.and.iphone")
+                    .font(.system(size: 19))
+                    .foregroundStyle(magicBridgeBlue)
+                    .frame(width: 36, height: 36)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.deviceName)
+                        .font(.headline)
+                        .lineLimit(1)
+
                     Group {
                         if let battery = model.batteryPercent {
-                            Label("Battery \(battery)%", systemImage: model.isCharging ? "bolt.fill" : "battery.75percent")
+                            Label("Battery \(battery)%", systemImage: model.isCharging ? "bolt.fill" : batterySymbol(battery))
+                        } else if model.connectionState == .unpaired {
+                            Text("Pair an Android phone over Wi-Fi.")
                         } else {
-                            Text(model.connectionState == .offline
-                                 ? "Open MagicBridge on your phone to reconnect."
-                                 : "Link your Android phone over Wi-Fi.")
+                            Text("Open MagicBridge on your phone to reconnect.")
                         }
                     }
-                    .foregroundStyle(magicBridgeLightBlue)
-                    Spacer()
-                    if model.connectionState != .connected {
-                        Button(model.connectionState == .offline ? "Pair again" : "Pair phone") { model.restartOnboarding() }
-                            .buttonStyle(.borderedProminent)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .layoutPriority(1)
+
+                Spacer(minLength: 8)
+                if model.connectionState != .unpaired {
+                    StatusPill(state: model.connectionState)
+                        .fixedSize()
+                }
+                if model.connectionState != .connected {
+                    Button(model.connectionState == .unpaired ? "Pair phone" : "Pair again") {
+                        model.restartOnboarding()
                     }
+                    .buttonStyle(.bordered)
+                    .fixedSize()
                 }
             }
-            .padding(24)
-            .background { MagicBridgeBackdrop().clipShape(RoundedRectangle(cornerRadius: 22)) }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .bridgeCard()
+
+            if model.connectionState == .connected, let base = model.receiveBaseURL {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Now Playing")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, 8)
+                    PhonePlaybackControls(base: base, layout: .overview)
+                        .id(base)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .bridgeCard()
+            }
 
             HStack(spacing: 12) {
-                MinimalActionRow(title: "Send files", systemImage: "arrow.up.doc") { model.selectedTab = .files }
-                MinimalActionRow(title: "View photos", systemImage: "photo") { model.selectedTab = .photos }
+                OverviewShortcut(title: "Send files", detail: "Send or browse", systemImage: "arrow.up.doc") { model.selectedTab = .files }
+                OverviewShortcut(title: "Photos", detail: "Browse your gallery", systemImage: "photo") { model.selectedTab = .photos }
+                OverviewShortcut(title: "Clipboard", detail: "Paste text from Android", systemImage: "doc.on.clipboard") { model.selectedTab = .clipboard }
             }
 
             // Recent Activity
             VStack(alignment: .leading, spacing: 10) {
-                Text("Recent Activity")
+                Text("Recent activity")
                     .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
 
                 if model.recentActivity.isEmpty {
-                    Label("Files and text sent from your phone will appear here.", systemImage: "tray")
+                    Label("Transfers and received text will appear here.", systemImage: "tray")
                         .font(.callout).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(18)
@@ -828,28 +1283,45 @@ struct OverviewPane: View {
             }
         }
     }
+
+    private func batterySymbol(_ percent: Int) -> String {
+        switch percent {
+        case 0..<15: return "battery.0percent"
+        case 15..<38: return "battery.25percent"
+        case 38..<63: return "battery.50percent"
+        case 63..<88: return "battery.75percent"
+        default: return "battery.100percent"
+        }
+    }
 }
 
-struct MinimalActionRow: View {
+struct OverviewShortcut: View {
     let title: String
+    let detail: String
     let systemImage: String
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(magicBridgeBlue)
-                Text(title)
-                    .font(.callout.weight(.medium))
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: systemImage).foregroundStyle(magicBridgeBlue)
+                        .frame(width: 30, height: 30)
+                        .background(magicBridgeBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
             }
             .padding(14)
-            .background(hovering ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.regularMaterial), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(magicBridgeBlue.opacity(hovering ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 16))
+            .bridgeCard()
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -858,54 +1330,63 @@ struct MinimalActionRow: View {
 
 struct NotificationsPane: View {
     @ObservedObject var model: DashboardViewModel
+    @State private var query = ""
+
+    private var matches: [SyncedNotification] {
+        guard !query.isEmpty else { return model.notifications }
+        return model.notifications.filter {
+            [$0.appName, $0.title, $0.body].contains { $0.localizedStandardContains(query) }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            PageIntro(title: "Notifications", subtitle: "Read and hide previews sent from your Android phone.")
             HStack {
-                Text("Notifications").font(.title2.weight(.semibold))
+                if !model.notifications.isEmpty {
+                    PanelSearch(label: "Search notifications", query: $query)
+                }
                 Spacer()
-                Toggle("Quiet", isOn: $model.quietMode)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+                Toggle("Pause previews", isOn: $model.quietMode).toggleStyle(.switch)
             }
-
+            if model.quietMode {
+                Label("New previews are paused on this Mac.", systemImage: "bell.slash")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if model.notifications.isEmpty {
                 ContentUnavailableView(
-                    "No Notifications",
-                    systemImage: "bell.slash",
-                    description: Text("Synced Android notifications appear here.")
+                    "No notifications yet",
+                    systemImage: "bell",
+                    description: Text("Turn on Notification previews in Settings on your phone.")
                 )
-                .frame(maxWidth: .infinity, minHeight: 240)
+                .frame(maxWidth: .infinity, minHeight: 200)
+            } else if matches.isEmpty {
+                ContentUnavailableView.search(text: query)
             } else {
-                VStack(spacing: 10) {
-                    ForEach(model.notifications) { item in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(item.appName)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                Text("•").foregroundStyle(.tertiary)
-                                Text(item.title)
-                                    .font(.callout.weight(.medium))
-                                Spacer()
-                                Button {
-                                    withAnimation { model.dismissNotification(key: item.key) }
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Hide on Mac")
-                                .accessibilityLabel("Hide notification")
+                LazyVStack(spacing: 10) {
+                    ForEach(matches) { item in
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: "bell.fill").font(.caption)
+                                .foregroundStyle(magicBridgeBlue)
+                                .frame(width: 30, height: 30)
+                                .background(magicBridgeBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.appName).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                if !item.title.isEmpty { Text(item.title).font(.headline) }
+                                if !item.body.isEmpty { Text(item.body).font(.callout).foregroundStyle(.secondary) }
                             }
-                            Text(item.body)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-
+                            Spacer()
+                            Button {
+                                model.dismissNotification(key: item.key)
+                            } label: {
+                                Label("Hide on Mac", systemImage: "xmark").labelStyle(.iconOnly)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Hide this preview on Mac")
                         }
                         .padding(14)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .bridgeCard()
                     }
                 }
             }
@@ -919,14 +1400,28 @@ struct FilesPane: View {
     @State private var downloadError: String?
     @State private var choosingFiles = false
     @State private var dropTargeted = false
+    @State private var query = ""
+
+    private var visibleEntries: [PhoneBrowserEntry] {
+        guard !query.isEmpty else { return model.browserEntries }
+        return model.browserEntries.filter { $0.name.localizedStandardContains(query) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Files").font(.largeTitle.bold())
+            PageIntro(title: "Files", subtitle: "Send to your phone, browse its storage, or find files received by this Mac.")
             sendSection
             if !model.transferQueue.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Received on this Mac").font(.headline)
+                    HStack {
+                        Text("Received on this Mac").font(.headline).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if let latest = model.transferQueue.first {
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.open(latest.savedURL.deletingLastPathComponent())
+                            }
+                        }
+                    }
                     ForEach(model.transferQueue.prefix(5)) { transfer in
                         Button {
                             NSWorkspace.shared.activateFileViewerSelecting([transfer.savedURL])
@@ -941,10 +1436,13 @@ struct FilesPane: View {
 
             if model.phoneFileBaseURL == nil || model.connectionState != .connected {
                 ContentUnavailableView(
-                    "Phone files unavailable", systemImage: "folder.badge.questionmark",
-                    description: Text("Open MagicBridge on your phone and enable Phone files in Sharing.")
+                    model.connectionState == .connected ? "Phone files are off" : "Phone unavailable",
+                    systemImage: model.connectionState == .connected ? "folder" : "wifi.slash",
+                    description: Text(model.connectionState == .connected
+                        ? "Turn on Phone files in MagicBridge settings on your phone."
+                        : "Open MagicBridge on your phone to connect.")
                 )
-                .frame(minHeight: 220)
+                .frame(maxWidth: .infinity, minHeight: 220)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -967,6 +1465,9 @@ struct FilesPane: View {
                             Label("Refresh folder", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                         }
                     }
+                    if !model.browserEntries.isEmpty {
+                        PanelSearch(label: "Search this folder", query: $query)
+                    }
                     if let downloadError {
                         Text(downloadError).font(.callout).foregroundStyle(.red)
                     }
@@ -974,8 +1475,10 @@ struct FilesPane: View {
                         Text(error).foregroundStyle(.secondary)
                     } else if model.browserEntries.isEmpty && !model.isBrowsing {
                         Text("No accessible files in this folder.").foregroundStyle(.secondary)
+                    } else if visibleEntries.isEmpty && !query.isEmpty {
+                        Text("No files match your search.").foregroundStyle(.secondary)
                     }
-                    ForEach(model.browserEntries) { entry in
+                    ForEach(visibleEntries) { entry in
                         if entry.isFolder {
                             Button {
                                 downloadError = nil
@@ -994,7 +1497,7 @@ struct FilesPane: View {
                                     if let url = await model.downloadRemoteFile(file) {
                                         NSWorkspace.shared.activateFileViewerSelecting([url])
                                     } else {
-                                        downloadError = "Couldn’t download \(file.name). Try again with MagicBridge open on your phone."
+                                        downloadError = "Couldn’t download \(file.name). Check the phone’s connection and try again."
                                     }
                                 }
                             } label: {
@@ -1014,6 +1517,20 @@ struct FilesPane: View {
         .task {
             await model.browsePhoneFolder(path: model.currentBrowsePath)
         }
+        .onChange(of: model.currentBrowsePath) {
+            query = ""
+            downloadError = nil
+        }
+    }
+
+    private var sendInstructions: String {
+        if model.canSendFiles || model.isSendingFiles {
+            return "Drop files here or choose files up to 18 MB each."
+        }
+        if model.connectionState == .connected {
+            return "The phone isn’t ready to receive files. Reconnect in MagicBridge on Android."
+        }
+        return "Connect your paired phone to send files."
     }
 
     private var sendSection: some View {
@@ -1025,9 +1542,7 @@ struct FilesPane: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Send files to phone").font(.headline)
-                    Text(model.canSendFiles || model.isSendingFiles
-                         ? "Drop files here or choose files up to 18 MB each."
-                         : "Pair your phone and keep MagicBridge open on it to receive files.")
+                    Text(sendInstructions)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -1039,15 +1554,19 @@ struct FilesPane: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!model.canSendFiles)
             }
+            if let progress = model.sendProgress {
+                Text(progress).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+            }
             if let feedback = model.sendFeedback {
                 Text(feedback).font(.callout).foregroundStyle(.secondary)
             }
         }
         .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .bridgeCard(radius: 14)
         .overlay {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(dropTargeted && model.canSendFiles ? magicBridgeBlue : .clear, lineWidth: 2)
+                .allowsHitTesting(false)
         }
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
@@ -1073,7 +1592,7 @@ struct FilesPane: View {
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }
         .padding(11)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .bridgeCard(radius: 10)
         .contentShape(Rectangle())
     }
 }
@@ -1122,7 +1641,8 @@ struct PhotoThumbnailImage: View {
 
 struct PhotosPane: View {
     @ObservedObject var model: DashboardViewModel
-    @State private var selectedFolder: String = "All"
+    @State private var selectedFolder: String?
+    @State private var query = ""
     @State private var selectedPhotoId: String? = nil
     @State private var photoStatusMessage: String? = nil
     @State private var isDownloading = false
@@ -1130,13 +1650,17 @@ struct PhotosPane: View {
 
     private var availableFolders: [String] {
         let counts = Dictionary(grouping: model.remotePhotos, by: \.bucketName).mapValues(\.count)
-        let sorted = counts.keys.sorted { (counts[$0] ?? 0) > (counts[$1] ?? 0) }
-        return ["All"] + sorted
+        return counts.keys.sorted {
+            let lhs = counts[$0, default: 0], rhs = counts[$1, default: 0]
+            return lhs == rhs ? $0.localizedStandardCompare($1) == .orderedAscending : lhs > rhs
+        }
     }
 
     private var filteredPhotos: [LivePhotoItem] {
-        if selectedFolder == "All" { return model.remotePhotos }
-        return model.remotePhotos.filter { $0.bucketName == selectedFolder }
+        model.remotePhotos.filter {
+            (selectedFolder == nil || $0.bucketName == selectedFolder) &&
+                (query.isEmpty || $0.fileName.localizedStandardContains(query) || $0.bucketName.localizedStandardContains(query))
+        }
     }
 
     private var selectedIndex: Int? {
@@ -1163,15 +1687,7 @@ struct PhotosPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Photos").font(.largeTitle.bold())
-                Spacer()
-                if !filteredPhotos.isEmpty {
-                    Text("\(filteredPhotos.count) items")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            PageIntro(title: "Photos", subtitle: "Browse recent photos and save originals from your Android phone.")
 
             if model.remotePhotos.isEmpty {
                 ContentUnavailableView(
@@ -1181,20 +1697,22 @@ struct PhotosPane: View {
                 )
                 .frame(maxWidth: .infinity, minHeight: 240)
             } else {
+                HStack {
+                    PanelSearch(label: "Search photos or albums", query: $query)
+                    Text("\(filteredPhotos.count) photos")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
+                        albumButton("All photos", folder: nil)
                         ForEach(availableFolders, id: \.self) { folder in
-                            Button(folder) {
-                                selectedFolder = folder
-                            }
-                            .buttonStyle(.plain)
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(selectedFolder == folder ? AnyShapeStyle(magicBridgeBlue) : AnyShapeStyle(.quaternary.opacity(0.6)), in: Capsule())
-                            .foregroundStyle(selectedFolder == folder ? .white : .primary)
+                            albumButton(folder, folder: folder)
                         }
                     }
+                }
+
+                if filteredPhotos.isEmpty {
+                    ContentUnavailableView.search(text: query)
                 }
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
@@ -1205,11 +1723,16 @@ struct PhotosPane: View {
                             isCopying = false
                             selectedPhotoId = photo.id
                         } label: {
-                            PhotoThumbnailImage(photo: photo, contentMode: .fill)
-                                .frame(minWidth: 0, maxWidth: .infinity)
-                                .frame(height: 130)
-                                .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            VStack(alignment: .leading, spacing: 0) {
+                                PhotoThumbnailImage(photo: photo, contentMode: .fill)
+                                    .frame(minWidth: 0, maxWidth: .infinity)
+                                    .frame(height: 130)
+                                    .clipped()
+                                Text(photo.fileName).font(.caption).lineLimit(1).truncationMode(.middle)
+                                    .padding(8)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .bridgeCard(radius: 10)
                         }
                         .buttonStyle(.plain)
                         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1221,7 +1744,7 @@ struct PhotosPane: View {
             }
         }
         .onChange(of: availableFolders) {
-            if !availableFolders.contains(selectedFolder) { selectedFolder = "All" }
+            if let selectedFolder, !availableFolders.contains(selectedFolder) { self.selectedFolder = nil }
             if currentPhoto == nil { selectedPhotoId = nil }
         }
         .sheet(isPresented: Binding(
@@ -1353,26 +1876,76 @@ struct PhotosPane: View {
             }
         }
     }
+
+    private func albumButton(_ title: String, folder: String?) -> some View {
+        let selected = selectedFolder == folder
+        return Button(title) { selectedFolder = folder }
+            .buttonStyle(.plain)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(selected ? AnyShapeStyle(magicBridgeBlue.opacity(0.2)) : AnyShapeStyle(.quaternary.opacity(0.55)), in: Capsule())
+            .foregroundStyle(selected ? magicBridgeBlue : .primary)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct MusicPane: View {
+    @ObservedObject var model: DashboardViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            PageIntro(title: "Music", subtitle: "Control what’s playing on your Android phone.")
+            if model.connectionState == .connected, let base = model.receiveBaseURL {
+                PhonePlaybackControls(base: base, layout: .music)
+                    .id(base)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 24)
+                    .background(Color(red: 0.115, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 24))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24)
+                            .strokeBorder(.white.opacity(0.09), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+            } else {
+                ContentUnavailableView(
+                    "Phone playback unavailable",
+                    systemImage: "wifi.slash",
+                    description: Text("Connect MagicBridge on your phone to use playback controls.")
+                )
+                .frame(maxWidth: .infinity, minHeight: 200)
+            }
+        }
+    }
 }
 
 struct ClipboardPane: View {
     @ObservedObject var model: DashboardViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Clipboard").font(.largeTitle.bold())
-            if let last = model.lastClipboard {
-                Label("Text copied to this Mac", systemImage: "checkmark.circle.fill")
-                    .font(.headline).foregroundStyle(magicBridgeBlue)
-                Text("\(last.count) characters received at \(last.time.formatted(date: .omitted, time: .shortened)).")
-                    .foregroundStyle(.secondary)
-                Text("Paste with Command–V in any app.")
-                    .font(.callout)
-            } else {
-                ContentUnavailableView("No text received", systemImage: "doc.on.clipboard",
-                    description: Text("Enter text or a link in MagicBridge on your phone and tap Send text."))
-                    .frame(minHeight: 220)
+        VStack(alignment: .leading, spacing: 20) {
+            PageIntro(title: "Clipboard", subtitle: "Send text or a link from Android and paste it into any Mac app.")
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: model.lastClipboard != nil ? "checkmark.circle.fill" : "doc.on.clipboard")
+                    .font(.title2).foregroundStyle(magicBridgeBlue)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let last = model.lastClipboard {
+                        Text("Text copied to this Mac").font(.headline)
+                        Text("\(last.count) characters received at \(last.time.formatted(date: .omitted, time: .shortened)).")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Text("Paste with Command–V.").font(.callout)
+                    } else {
+                        Text("Waiting for text").font(.headline)
+                        Text("On your phone, open Transfer, enter your text or link, and choose Send text.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
             }
+            .padding(18)
+            .bridgeCard()
         }
     }
 }
@@ -1382,25 +1955,48 @@ struct SettingsPane: View {
     @State private var confirmUnpair = false
 
     var body: some View {
-        Form {
-            Section("Device") {
-                LabeledContent("Name", value: model.deviceName)
-                LabeledContent("Status", value: model.connectionState.displayTitle)
-                if model.connectionState != .unpaired {
-                    Button("Unpair Device", role: .destructive) {
-                        confirmUnpair = true
+        VStack(alignment: .leading, spacing: 20) {
+            PageIntro(title: "Settings", subtitle: "Manage your paired device and how notifications appear on this Mac.")
+            VStack(alignment: .leading, spacing: 13) {
+                Label("Paired device", systemImage: "laptopcomputer.and.iphone").font(.headline)
+                HStack {
+                    Text("Device")
+                    Spacer()
+                    Text(model.deviceName).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("Connection")
+                    Spacer()
+                    StatusPill(state: model.connectionState)
+                }
+                Divider()
+                HStack {
+                    Button(model.connectionState == .unpaired ? "Pair a phone" : "Replace paired phone") {
+                        model.restartOnboarding()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    if model.connectionState != .unpaired {
+                        Button("Unpair device", role: .destructive) { confirmUnpair = true }
                     }
                 }
             }
-            Section("Pairing") {
-                Button(model.connectionState == .unpaired ? "Pair a phone" : "Replace paired phone") {
-                    model.restartOnboarding()
-                }
-                Text("This preview uses unencrypted connections over your local network.")
+            .padding(18)
+            .bridgeCard()
+
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Notifications", systemImage: "bell").font(.headline)
+                Toggle("Pause new previews on this Mac", isOn: $model.quietMode)
+                    .toggleStyle(.switch)
+                Text("Manage what your phone shares in the Android app.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .bridgeCard()
+
+            Label("This preview uses unencrypted connections over your local network.", systemImage: "wifi")
+                .font(.callout).foregroundStyle(.secondary)
         }
-        .formStyle(.grouped)
         .confirmationDialog("Unpair \(model.deviceName)?", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("Unpair", role: .destructive) { model.unpairDevice() }
         } message: {
